@@ -24,10 +24,6 @@ sys.path.insert(0, str(project_root / 'shared' / 'tools'))
 from dotenv import load_dotenv
 load_dotenv(project_root / '.env')
 
-# LaunchDarkly imports
-from ldai.client import AIAgentConfigDefault
-from ldai.tracker import TokenUsage
-
 # Strands imports
 from strands import Agent
 from strands.multiagent import Swarm
@@ -39,7 +35,15 @@ from strands.types.exceptions import MaxTokensReachedException
 
 # Shared imports
 from shared.metadata import create_execution_metadata, AgentConfig
-from shared.launchdarkly import init_launchdarkly_clients, fetch_agent_configs_from_api, create_context, build_agent_requests
+from shared.launchdarkly import (
+    init_launchdarkly_client,
+    fetch_agent_configs_from_api,
+    create_context,
+    create_context_dict,
+    inspect_agent_configs,
+    pick_model_parameters,
+    record_agent_execution,
+)
 from shared.pricing import PRICING, calculate_cost
 from shared.prompt import build_paper_prompt
 from shared.metrics import track_generation_metrics, track_token_metrics, track_cost_metric
@@ -149,21 +153,18 @@ async def run_strands_swarm(
     Returns dict with results, metrics, and metadata.
     """
 
-    # Initialize LaunchDarkly clients
-    ld_client, ai_client = init_launchdarkly_clients()
+    # Initialize LaunchDarkly AI SDK 1.x client
+    ld_client = await init_launchdarkly_client()
 
     # Fetch agent list from LaunchDarkly API
     items = fetch_agent_configs_from_api()
     print(f"Found {len(items)} AI config(s) in LaunchDarkly")
 
     # Create THE context - use execution_id as key for proper tracking
-    context = create_context(execution_id, orchestrator=orchestrator)
+    context_dict = create_context_dict(execution_id, orchestrator=orchestrator)
 
-    # Build requests for all agents
-    agent_requests, agent_metadata = build_agent_requests(items)
-
-    # Fetch all configs in one call with our context
-    fetched_configs = ai_client.agent_configs(agent_requests, context)
+    # Evaluate all configs via launchdarkly-ai-server 1.x inspect_config
+    fetched_configs, agent_metadata = await inspect_agent_configs(items, context_dict)
 
     # Create conversation managers with different settings
     cm_default = SlidingWindowConversationManager(
@@ -202,16 +203,8 @@ async def run_strands_swarm(
         name_to_key[name] = key
 
         # Get model info
-        model_id = config.model.name if config.model else "claude-sonnet-4-5"
-
-        # Strip provider prefix if present
-        if model_id.startswith("anthropic/"):
-            model_id = model_id.replace("anthropic/", "")
-
-        # Get tools from config
-        config_dict = config.to_dict()
-        model_params = config_dict.get('model', {}).get('parameters', {})
-        tool_configs = model_params.get('tools', [])
+        model_id = config.model_name
+        model_params = config.parameters
 
         # Extract max_tokens from LaunchDarkly config (supporting both snake_case and camelCase)
         # If not set in LaunchDarkly, use the Claude Sonnet maximum (64k tokens)
@@ -220,17 +213,16 @@ async def run_strands_swarm(
         # Check if this is a synthesizer agent
         is_synthesizer = 'synthesizer' in name.lower() or 'gap' in name.lower()
 
-        # Pass through all other model parameters (temperature, stop sequences, etc.)
-        params = {
-            k: v for k, v in model_params.items()
-            if k not in {"tools", "max_tokens", "maxTokens"}
-        } or None
+        # Pass through allowlisted model parameters (never spread raw parameters)
+        params = pick_model_parameters(
+            model_params,
+            allowlist=frozenset({"stop_sequences", "top_p", "top_k"}),
+        ) or None
 
-        # Load tools dynamically
+        # Load tools dynamically from active variation (SEC-9507)
         tools = []
         tool_names = []
-        for tool_config in tool_configs:
-            tool_name = tool_config.get('name') if isinstance(tool_config, dict) else str(tool_config)
+        for tool_name in config.tool_names:
 
             try:
                 tool_def = getattr(common_tools, tool_name, None)
@@ -265,11 +257,11 @@ async def run_strands_swarm(
         # Choose appropriate conversation manager
         conversation_manager = cm_synth if is_synthesizer else cm_default
 
-        # Create agent with LaunchDarkly config and all parameters
+        # Create agent with LaunchDarkly config and allowlisted parameters
         anthropic_model = AnthropicModel(
             model_id=model_id,
             max_tokens=int(max_tokens),
-            params=params  # Pass through temperature, stop sequences, etc.
+            params=params,
         )
         agent = Agent(
             name=name,
@@ -285,6 +277,7 @@ async def run_strands_swarm(
         agent_dict[key] = {
             'name': name,
             'model_id': model_id,
+            'config': config,
             'tools': tools
         }
 
@@ -294,8 +287,7 @@ async def run_strands_swarm(
             name=name,
             role=name,
             model=model_id,
-            provider=config.provider.name if config.provider else 'anthropic',
-            temperature=0.0,
+            provider=config.provider_name,
             tools=tool_names,
             instructions_preview=config.instructions[:200] if config.instructions else ''
         ))
@@ -490,41 +482,20 @@ async def run_strands_swarm(
             continue
 
         # Create context with both orchestrator AND agent explicitly
+        agent_context_dict = create_context_dict(execution_id, orchestrator=orchestrator, agent=agent_key)
         agent_context = create_context(execution_id, orchestrator=orchestrator, agent=agent_key)
 
-        # 1. AI SDK tracking for AI Config Monitoring dashboard
-        # Get FRESH config and tracker for this specific agent
-        # This is REQUIRED per LaunchDarkly docs - must not reuse trackers
-        fresh_config = ai_client.agent_config(
-            key=agent_key,
-            context=agent_context,  # Use context with both orchestrator and agent
-            default_value=AIAgentConfigDefault(enabled=False)
+        # 1. AI SDK 1.x tracking for AI Config Monitoring dashboard
+        record_agent_execution(
+            ld_client,
+            config_key=agent_key,
+            inspected=agent_dict[agent_key]['config'],
+            context_dict=agent_context_dict,
+            input_tokens=metrics['input_tokens'],
+            output_tokens=metrics['output_tokens'],
+            duration_seconds=metrics['duration'],
+            errored=bool(error_msg or swarm_error),
         )
-
-        # Use the fresh tracker from this new config evaluation
-        tracker = fresh_config.tracker
-
-        # Track tokens - AI SDK automatically adds agent attribute
-        tracker.track_tokens(TokenUsage(
-            input=metrics['input_tokens'],
-            output=metrics['output_tokens'],
-            total=metrics['total_tokens']
-        ))
-
-        # Track duration
-        if metrics['duration'] > 0:
-            tracker.track_duration(metrics['duration'])
-
-        # Track time to first token if available
-        if metrics['time_to_first_token'] is not None:
-            tracker.track_time_to_first_token(metrics['time_to_first_token'])
-
-        # Track success/error - SDK automatically tracks errors when model calls fail
-        # Note: track_error() doesn't take arguments, it just marks as failed
-        if error_msg or swarm_error:
-            tracker.track_error()
-        else:
-            tracker.track_success()
 
         # 2. Custom track events with our context for custom metrics
         # These will have orchestrator and agent in context attributes

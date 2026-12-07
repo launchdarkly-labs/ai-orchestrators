@@ -136,14 +136,14 @@ project:
       name: "Research Approach Analyzer"
       order: 2
       provider: "anthropic"
-      modelId: "claude-sonnet-4-5"
+      modelId: "claude-sonnet-5-5"
 
       variations:
         - key: "analyzer-claude"
           name: "Approach Analyzer Claude"
           modelConfig:
             provider: "anthropic"
-            modelId: "claude-sonnet-4-5"
+            modelId: "claude-sonnet-5-5"
           tools: ["handoff_to_agent", "cluster_approaches"]
           instructions: |
             SWARM CONTEXT: You are part of a 3-agent swarm. Available agents:
@@ -177,14 +177,12 @@ project:
             - Maintain paper citation IDs throughout
             - When your analysis is complete, hand off to the agent best suited to continue
             - Do NOT ask for clarification or if user needs anything - complete your task
-          customParameters:
-            temperature: 0.2
 
         - key: "analyzer-openai"
           name: "Approach Analyzer OpenAI"
           modelConfig:
             provider: "openai"
-            modelId: "gpt-5"
+            modelId: "gpt-6-luna"
           tools: ["handoff_to_agent", "cluster_approaches"]
           instructions: |
             SWARM CONTEXT: You are part of a 3-agent swarm. Available agents:
@@ -218,8 +216,6 @@ project:
             - Maintain paper citation IDs throughout
             - When your analysis is complete, hand off to the agent best suited to continue
             - Do NOT ask for clarification or if user needs anything - complete your task
-          customParameters:
-            temperature: 0.2
 
       targeting:
         rules:
@@ -234,14 +230,14 @@ project:
       name: "Contradiction Detection Specialist"
       order: 3
       provider: "anthropic"
-      modelId: "claude-sonnet-4-5"
+      modelId: "claude-sonnet-5-5"
 
       variations:
         - key: "detector-claude"
           name: "Contradiction Detector Claude"
           modelConfig:
             provider: "anthropic"
-            modelId: "claude-sonnet-4-5"
+            modelId: "claude-sonnet-5-5"
           tools: ["handoff_to_agent", "detect_contradictions"]
           instructions: |
             SWARM CONTEXT: You are part of a 3-agent swarm. Available agents:
@@ -274,14 +270,12 @@ project:
             - Maintain paper citations for all claims
             - When your analysis is complete, hand off to the agent best suited to continue
             - Do NOT ask for clarification or if user needs anything - complete your task
-          customParameters:
-            temperature: 0.2
 
         - key: "detector-openai"
           name: "Contradiction Detector OpenAI"
           modelConfig:
             provider: "openai"
-            modelId: "gpt-5"
+            modelId: "gpt-6-luna"
           tools: ["handoff_to_agent", "detect_contradictions"]
           instructions: |
             SWARM CONTEXT: You are part of a 3-agent swarm. Available agents:
@@ -314,8 +308,6 @@ project:
             - Maintain paper citations for all claims
             - When your analysis is complete, hand off to the agent best suited to continue
             - Do NOT ask for clarification or if user needs anything - complete your task
-          customParameters:
-            temperature: 0.2
 
       targeting:
         rules:
@@ -330,14 +322,14 @@ project:
       name: "Research Gap Synthesizer"
       order: 4
       provider: "anthropic"
-      modelId: "claude-sonnet-4-5"
+      modelId: "claude-sonnet-5-5"
 
       variations:
         - key: "synthesizer-claude"
           name: "Gap Synthesizer Claude"
           modelConfig:
             provider: "anthropic"
-            modelId: "claude-sonnet-4-5"
+            modelId: "claude-sonnet-5-5"
           tools: ["identify_research_gaps"]
           instructions: |
             SWARM CONTEXT: You are part of a 3-agent swarm. Available agents:
@@ -461,14 +453,12 @@ project:
             - Generate the complete report above - this is your output
             - After generating the report, you are done
             - Your report is the team's final output
-          customParameters:
-            temperature: 0.2
 
         - key: "synthesizer-openai"
           name: "Gap Synthesizer OpenAI"
           modelConfig:
             provider: "openai"
-            modelId: "gpt-5"
+            modelId: "gpt-6-luna"
           tools: ["identify_research_gaps"]
           instructions: |
             SWARM CONTEXT: You are part of a 3-agent swarm. Available agents:
@@ -592,8 +582,6 @@ project:
             - Generate the complete report above - this is your output
             - After generating the report, you are done
             - Your report is the team's final output
-          customParameters:
-            temperature: 0.2
 
       targeting:
         rules:
@@ -606,5 +594,5 @@ project:
 
 # Model config key mapping
 modelConfigKeys:
-  "anthropic.claude-sonnet-4-5": "Anthropic.claude-sonnet-4-5"
-  "openai.gpt-5": "OpenAI.gpt-5"
+  "anthropic.claude-sonnet-5-5": "Anthropic.claude-sonnet-5-5"
+  "openai.gpt-6-luna": "OpenAI.gpt-6-luna"

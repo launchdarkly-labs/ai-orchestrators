@@ -24,10 +24,6 @@ sys.path.insert(0, str(project_root / 'shared' / 'tools'))
 from dotenv import load_dotenv
 load_dotenv(project_root / '.env')
 
-# LaunchDarkly imports
-from ldai.client import AIAgentConfigDefault
-from ldai.tracker import TokenUsage
-
 # AutoGen imports
 from autogen_agentchat.agents import AssistantAgent
 from autogen_agentchat.base import Handoff, TaskResult
@@ -38,7 +34,14 @@ from autogen_ext.models.anthropic import AnthropicChatCompletionClient
 
 # Shared imports
 from shared.metadata import create_execution_metadata, AgentConfig
-from shared.launchdarkly import init_launchdarkly_clients, fetch_agent_configs_from_api, create_context, build_agent_requests
+from shared.launchdarkly import (
+    init_launchdarkly_client,
+    fetch_agent_configs_from_api,
+    create_context,
+    create_context_dict,
+    inspect_agent_configs,
+    record_agent_execution,
+)
 from shared.pricing import PRICING, calculate_cost
 from shared.prompt import build_paper_prompt
 from shared.metrics import track_generation_metrics, track_token_metrics, track_cost_metric
@@ -73,23 +76,18 @@ async def run_autogen_swarm(
     """
     print(f"🚀 Starting AutoGen swarm with execution_id: {execution_id}")
 
-    print("🔄 Initializing LaunchDarkly clients...")
-    # Initialize LaunchDarkly clients
-    ld_client, ai_client = init_launchdarkly_clients()
+    print("🔄 Initializing LaunchDarkly AI SDK 1.x client...")
+    ld_client = await init_launchdarkly_client()
 
     print("🔄 Fetching agent configs from LaunchDarkly API...")
-    # Fetch agent list from LaunchDarkly API
     items = fetch_agent_configs_from_api()
     print(f"Found {len(items)} AI config(s) in LaunchDarkly")
 
     # Create THE context - use execution_id as key for proper tracking
-    context = create_context(execution_id, orchestrator=orchestrator)
+    context_dict = create_context_dict(execution_id, orchestrator=orchestrator)
 
-    # Build requests for all agents
-    agent_requests, agent_metadata = build_agent_requests(items)
-
-    # Fetch all configs in one call with our context
-    fetched_configs = ai_client.agent_configs(agent_requests, context)
+    # Evaluate all configs via launchdarkly-ai-server 1.x inspect_config
+    fetched_configs, agent_metadata = await inspect_agent_configs(items, context_dict)
 
     # Process configs and create agents
     agents = []
@@ -117,26 +115,13 @@ async def run_autogen_swarm(
         enabled_keys.append(key)
 
         # Get model info
-        model_id = config.model.name if config.model else "claude-sonnet-4-5"
+        model_id = config.model_name
 
-        # Strip provider prefix if present
-        if model_id.startswith("anthropic/"):
-            model_id = model_id.replace("anthropic/", "")
-
-        # Don't store tracker - we'll get fresh ones when tracking
-        # Per LaunchDarkly docs: trackers must not be reused
-
-        # Get tools from config
-        config_dict = config.to_dict()
-        model_params = config_dict.get('model', {}).get('parameters', {})
-        tool_configs = model_params.get('tools', [])
-
-        # Load tools dynamically
+        # Load tools dynamically from active variation (SEC-9507)
         tools = []
         handoff_tool_name = None
 
-        for tool_config in tool_configs:
-            tool_name = tool_config.get('name') if isinstance(tool_config, dict) else str(tool_config)
+        for tool_name in config.tool_names:
 
             try:
                 tool_func = get_tool('autogen', tool_name)
@@ -162,9 +147,10 @@ async def run_autogen_swarm(
             'name': name,
             'agent_id': agent_id,
             'model_id': model_id,
+            'config': config,
             'instructions': config.instructions,
             'tools': tools,
-            'tool_names': [getattr(t, '__name__', str(t)) for t in tools],  # Store tool names for metadata
+            'tool_names': [getattr(t, '__name__', str(t)) for t in tools],
             'handoff_tool_name': handoff_tool_name or "transfer_to_agent"
         }
 
@@ -388,37 +374,20 @@ async def run_autogen_swarm(
             continue
 
         # Create context with both orchestrator AND agent explicitly
+        agent_context_dict = create_context_dict(execution_id, orchestrator=orchestrator, agent=key)
         agent_context = create_context(execution_id, orchestrator=orchestrator, agent=key)
 
-        # 1. AI SDK tracking for AI Config Monitoring dashboard
-        # Get FRESH config and tracker for this specific agent
-        # This is REQUIRED per LaunchDarkly docs - must not reuse trackers
-        fresh_config = ai_client.agent_config(
-            key=key,
-            context=agent_context,  # Use context with both orchestrator and agent
-            default_value=AIAgentConfigDefault(enabled=False)
+        # 1. AI SDK 1.x tracking for AI Config Monitoring dashboard
+        record_agent_execution(
+            ld_client,
+            config_key=key,
+            inspected=agent_dict[key]['config'],
+            context_dict=agent_context_dict,
+            input_tokens=metrics['input_tokens'],
+            output_tokens=metrics['output_tokens'],
+            duration_seconds=metrics['duration'],
+            errored=False,
         )
-
-        # Use the fresh tracker from this new config evaluation
-        tracker = fresh_config.tracker
-
-        # Track tokens - AI SDK automatically adds agent attribute
-        tracker.track_tokens(TokenUsage(
-            input=metrics['input_tokens'],
-            output=metrics['output_tokens'],
-            total=metrics['total_tokens']
-        ))
-
-        # Track duration
-        if metrics['duration'] > 0:
-            tracker.track_duration(metrics['duration'])
-
-        # Track time to first token if available
-        if metrics['time_to_first_token'] is not None:
-            tracker.track_time_to_first_token(metrics['time_to_first_token'])
-
-        # Track success - SDK automatically tracks errors when model calls fail
-        tracker.track_success()
 
         # 2. Custom track events with our context for custom metrics
         # These will have orchestrator and agent in context attributes
@@ -633,8 +602,7 @@ def main():
                 name=name,
                 role=name,
                 model=info['model_id'],
-                provider='anthropic',  # AutoGen uses Anthropic
-                temperature=0.0,
+                provider='anthropic',
                 tools=info.get('tool_names', [t.__name__ for t in info.get('tools', [])]) if 'tool_names' in info or 'tools' in info else [],
                 instructions_preview=info['instructions'][:200] if info.get('instructions') else ''
             ))

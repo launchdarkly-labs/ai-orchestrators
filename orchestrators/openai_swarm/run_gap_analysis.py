@@ -28,32 +28,18 @@ sys.path.insert(0, str(project_root / 'shared' / 'tools'))
 
 # Shared imports
 from shared.metadata import create_execution_metadata, AgentConfig
-from shared.launchdarkly import init_launchdarkly_clients, fetch_agent_configs_from_api, create_context, build_agent_requests
+from shared.launchdarkly import (
+    init_launchdarkly_client_sync,
+    fetch_agent_configs_from_api,
+    create_context,
+    create_context_dict,
+    inspect_agent_configs_sync,
+    record_agent_execution,
+)
 from shared.pricing import PRICING, calculate_cost
 from shared.prompt import build_paper_prompt
 from shared.metrics import track_generation_metrics, track_token_metrics, track_cost_metric
 from shared.tools import common as common_tools
-
-# LaunchDarkly imports
-from ldai.client import AIAgentConfigDefault
-from ldai.tracker import TokenUsage
-
-
-def init_tracking_clients():
-    """Initialize LaunchDarkly standard and AI clients for dual tracking."""
-    return init_launchdarkly_clients()
-
-
-
-
-def get_agent_config_with_tracker(ai_client, agent_key: str, context, orchestrator_name: str):
-    """Fetch agent config from LaunchDarkly AI SDK with tracker for dual tracking."""
-    config = ai_client.agent_config(
-        key=agent_key,
-        context=context,
-        default_value=AIAgentConfigDefault(enabled=False)
-    )
-    return config, config.tracker
 
 
 
@@ -108,10 +94,10 @@ def run_openai_swarm():
     print("="*60)
     print()
 
-    # Initialize LaunchDarkly tracking clients
-    print("📡 Initializing LaunchDarkly tracking clients...")
-    ld_client, ai_client = init_tracking_clients()
-    print("✓ Tracking clients initialized\n")
+    # Initialize LaunchDarkly AI SDK 1.x client
+    print("📡 Initializing LaunchDarkly AI SDK 1.x client...")
+    ld_client = init_launchdarkly_client_sync()
+    print("✓ LaunchDarkly client initialized\n")
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     execution_id = f"openai-swarm-{timestamp}"
@@ -120,24 +106,21 @@ def run_openai_swarm():
     items = fetch_agent_configs_from_api()
     print(f"Found {len(items)} AI config(s) in LaunchDarkly")
 
-    # Build requests for all agents
-    agent_requests, agent_metadata = build_agent_requests(items)
-
     name_by_key = {item["key"]: item["name"] for item in items}
     key_by_name = {item["name"]: item["key"] for item in items}
 
     # Create THE context - use execution_id as key for proper tracking
-    context = create_context(execution_id, orchestrator="openai_swarm")
+    context_dict = create_context_dict(execution_id, orchestrator="openai_swarm")
 
-    # Get all configs using the agent requests
-    configs = ai_client.agent_configs(agent_requests, context)
+    # Evaluate all configs via launchdarkly-ai-server 1.x inspect_config
+    configs, agent_metadata = inspect_agent_configs_sync(items, context_dict)
 
     agent_configs_with_trackers = {}
     agents = []
     enabled_keys = []
     agent_specs = []
 
-    print("📡 Fetching agent configs with trackers from LaunchDarkly AI SDK...")
+    print("📡 Fetching agent configs from LaunchDarkly AI SDK 1.x...")
     for item in items:
         agent_key = item["key"]
         config = configs.get(agent_key)
@@ -145,36 +128,27 @@ def run_openai_swarm():
             continue
 
         enabled_keys.append(agent_key)
-        model_id = config.model.name if config.model else 'unknown'
+        model_id = config.model_name
 
         # Create context for this agent
+        agent_context_dict = create_context_dict(execution_id, orchestrator="openai_swarm", agent=agent_key)
         agent_context = create_context(execution_id, orchestrator="openai_swarm", agent=agent_key)
 
         agent_configs_with_trackers[agent_key] = {
             'config': config,
-            'tracker': config.tracker,
-            'context': agent_context
+            'context': agent_context,
+            'context_dict': agent_context_dict,
         }
 
-        config_dict = config.to_dict()
-        tools = []
-        if 'model' in config_dict and 'parameters' in config_dict['model']:
-            tools_data = config_dict['model']['parameters'].get('tools', [])
-            for tool in tools_data:
-                if isinstance(tool, dict):
-                    tools.append(tool.get('name', str(tool)))
-                else:
-                    tools.append(str(tool))
-
-        instructions = config.instructions if hasattr(config, 'instructions') else ''
+        tools = list(config.tool_names)
+        instructions = config.instructions
 
         agents.append(AgentConfig(
             key=agent_key,
             name=name_by_key.get(agent_key, agent_key),
             role=name_by_key.get(agent_key, agent_key),
             model=model_id,
-            provider=config.provider.name if config.provider else 'unknown',
-            temperature=0.0,
+            provider=config.provider_name,
             tools=tools,
             instructions_preview=instructions[:200] if instructions else ''
         ))
@@ -186,7 +160,7 @@ def run_openai_swarm():
             "tools": tools,
         })
 
-        print(f"  ✓ Fetched config + tracker for {agent_key}")
+        print(f"  ✓ Fetched config for {agent_key}")
 
     if not agent_specs:
         print("❌ No enabled agent configs found in LaunchDarkly.")
@@ -434,8 +408,9 @@ def run_openai_swarm():
 
     for agent_key, agent_data in agent_configs_with_trackers.items():
         context = agent_data['context']
+        context_dict = agent_data['context_dict']
         config = agent_data['config']
-        model_id = config.model.name if config and hasattr(config, 'model') else 'unknown'
+        model_id = config.model_name if config else 'unknown'
 
         metrics = per_agent_metrics.get(agent_key, {})
         input_tokens = int(metrics.get("input_tokens", 0))
@@ -448,34 +423,17 @@ def run_openai_swarm():
         if total_tokens == 0:
             continue
 
-        # Get FRESH config and tracker for this specific agent
-        # This is REQUIRED per LaunchDarkly docs - must not reuse trackers
-        fresh_config = ai_client.agent_config(
-            key=agent_key,
-            context=context,  # Use context with both orchestrator and agent
-            default_value=AIAgentConfigDefault(enabled=False)
+        # Emit AI SDK 1.x telemetry events attributed to the served variation
+        record_agent_execution(
+            ld_client,
+            config_key=agent_key,
+            inspected=config,
+            context_dict=context_dict,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            duration_seconds=duration,
+            errored=bool(swarm_error),
         )
-
-        # Use the fresh tracker from this new config evaluation
-        tracker = fresh_config.tracker
-
-        # Track tokens - AI SDK automatically adds agent attribute
-        tracker.track_tokens(TokenUsage(input=input_tokens, output=output_tokens, total=total_tokens))
-
-        # Track duration
-        if duration > 0:
-            tracker.track_duration(duration)
-
-        # Track time to first token if available (estimate as 10% of duration)
-        if duration > 0 and agent_key in executed_agents:
-            ttft = duration * 0.1  # Estimate 10% of duration for first token
-            tracker.track_time_to_first_token(ttft)
-
-        # Track success/error
-        if swarm_error:
-            tracker.track_error()
-        else:
-            tracker.track_success()
 
         # Debug logging to verify correct values
         print(f"   DEBUG: Tracking metrics for {agent_key}:")

@@ -1,132 +1,105 @@
 # AI Orchestrator Comparison
 
-Comparative evaluation of AI orchestrator frameworks for multi-agent research gap analysis.
+Comparative evaluation of AI orchestrator frameworks (LangGraph, Strands, OpenAI Swarm, and AutoGen) sharing centralized [LaunchDarkly AI configs](https://launchdarkly.com/docs/home/agentcontrol?utm_source=github&utm_medium=referral&utm_campaign=devrel_fy27&utm_content=scarlett_ai_orchestrators) via `launchdarkly-ai-server` 1.x (Python 3.12+). Need an account? [Sign up for LaunchDarkly](https://app.launchdarkly.com/signup?utm_source=github&utm_medium=referral&utm_campaign=devrel_fy27&utm_content=scarlett_ai_orchestrators).
 
 ## Repository Structure
 
 - **orchestrators/** - Framework-specific implementations (Strands, LangGraph, AutoGen, OpenAI Swarm)
-- **shared/** - Code shared across all orchestrators (metadata, tools, prompts)
-- **config/** - Static configuration files (agent configs, YAML manifests)
-- **data/** - Input data (paper datasets)
+- **shared/** - Code shared across all orchestrators (LaunchDarkly AI SDK 1.x client & telemetry, metadata, pricing, tools, prompts)
+- **config/** - Static configuration manifests (`config/research_gap_manifest.yaml`)
+- **data/** - Input paper datasets
 - **scripts/** - Executable scripts (bootstrap, download, PDF generation)
-- **results/** - Output files (reports, PDFs, metadata) organized by orchestrator
+- **cheatsheets/** - Minimal single-file framework examples using `launchdarkly-ai-server` 1.x
+- **reports/** - Sample comparison outputs
 
 ## Setup
 
-### 1. Install Dependencies
+### 1. Install Dependencies (Python 3.12+)
 
 ```bash
-# Create and activate virtual environment
-python -m venv .venv
-source .venv/bin/activate  # or `.venv\Scripts\activate` on Windows
+uv sync
+```
 
-# Install all dependencies
+Or with pip:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
 ### 2. Configure Environment
 
-Create `.env` file with your API keys:
+Create `.env` with your API keys:
 
 ```bash
 # LaunchDarkly (required)
-LD_SDK_KEY=sdk-key-xxxxx        # Your LaunchDarkly SDK key
-LD_API_KEY=api-key-xxxxx        # Your LaunchDarkly API key
+LD_SDK_KEY=sdk-key-xxxxx
+LD_API_KEY=api-key-xxxxx
 LAUNCHDARKLY_PROJECT_KEY=orchestrator-agents
 
 # Model Provider API Keys (at least one required)
-ANTHROPIC_API_KEY=sk-ant-xxxxx  # For Claude models via Anthropic
-OPENAI_API_KEY=sk-xxxxx         # For GPT models via OpenAI
+ANTHROPIC_API_KEY=sk-ant-xxxxx
+OPENAI_API_KEY=sk-xxxxx
 
 # AWS (optional - for Bedrock models)
 AWS_PROFILE=your-profile
 AWS_REGION=us-east-1
 ```
 
+By default, `launchdarkly-ai-server` 1.x captures prompt and response content on OpenTelemetry spans. To disable content capture, call `configure(options=SDKOptions(capture_content=False))` during startup.
+
 ### 3. Bootstrap LaunchDarkly Agents
 
 ```bash
-# Create AI agent configs in LaunchDarkly
-python scripts/launchdarkly/bootstrap.py config/research_gap_manifest_robust.yaml
+uv run python scripts/launchdarkly/bootstrap.py config/research_gap_manifest.yaml
 ```
 
-After bootstrapping, enable all 4 agents in the LaunchDarkly UI:
-- paper-reader
-- approach-analyzer
-- contradiction-detector
-- gap-synthesizer
+Verify that the three agents are enabled in **Agent management** > **Agents** in the LaunchDarkly UI:
+- `approach-analyzer`
+- `contradiction-detector`
+- `gap-synthesizer`
 
-### 4. Setup Metrics Dashboard (Optional)
+### 4. Download Papers (Optional)
 
 ```bash
-# Configure LaunchDarkly metrics for monitoring
-python scripts/launchdarkly/setup_metrics.py
+uv run python scripts/download_papers.py
 ```
 
-### 5. Download Papers (Optional)
-
-```bash
-# Download papers from arXiv for analysis
-python scripts/download_papers.py
-
-# Or use the included test paper
-# test_paper.json is already provided for quick testing
-```
+Pre-downloaded datasets are also included under `data/` (for example, `data/combined_ai_agent_papers.json`).
 
 ## Running Gap Analysis
 
-All orchestrator runners accept **only** `--papers-json` as input and load all agents/tools from LaunchDarkly.
+All orchestrator runners accept `--papers-json` and load all agent prompts, models, and tools dynamically from LaunchDarkly via `shared/launchdarkly.py`:
 
 ### With Strands
 
 ```bash
-python orchestrators/strands/run_gap_analysis.py --papers-json data/gap_analysis_papers.json
+uv run python orchestrators/strands/run_gap_analysis.py --papers-json data/combined_ai_agent_papers.json
 ```
 
 ### With LangGraph
 
 ```bash
-python orchestrators/langgraph/run_swarm.py --papers-json data/gap_analysis_papers.json
-```
-
-### With AutoGen
-
-```bash
-python orchestrators/autogen/run_gap_analysis.py --papers-json data/gap_analysis_papers.json
+uv run python orchestrators/langgraph/run_gap_analysis.py --papers-json data/combined_ai_agent_papers.json
 ```
 
 ### With OpenAI Swarm
 
 ```bash
-python orchestrators/openai_swarm/run_gap_analysis.py --papers-json data/gap_analysis_papers.json
+uv run python orchestrators/openai_swarm/run_gap_analysis.py --papers-json data/combined_ai_agent_papers.json
 ```
 
-## Output Format
+### With AutoGen
 
-Each orchestrator generates:
-- Text report: `results/<orchestrator>/YYYYMMDD_HHMMSS_gap_analysis_report.txt`
-- Metadata JSON: `results/<orchestrator>/YYYYMMDD_HHMMSS_metadata.json`
-
-### Converting Reports
-
-Generate markdown from reports:
 ```bash
-python scripts/convert_to_markdown.py
+uv run python orchestrators/autogen/run_gap_analysis.py --papers-json data/combined_ai_agent_papers.json
 ```
 
-## Agent Architecture
+## Verification
 
-All orchestrators use the same 4-agent pipeline:
+Run the offline unit test suite (no API keys required):
 
-1. **Paper Reading Specialist** - Reads abstracts from all papers
-2. **Research Approach Analyzer** - Identifies methodological themes
-3. **Contradiction Detection Specialist** - Finds conflicting findings
-4. **Research Gap Synthesizer** - Synthesizes gaps and generates report
-
-## Comparing Orchestrators
-
-To compare different orchestration frameworks:
-
-1. Run gap analysis with each orchestrator
-2. Compare metadata JSON files (execution time, iterations, configurations)
-3. Compare report quality (completeness, citation accuracy, gap identification)
+```bash
+uv run pytest tests/ -v
+```
