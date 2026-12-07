@@ -11,7 +11,6 @@ OpenAI Swarm should be the CLEANEST, SIMPLEST implementation of all frameworks.
 
 import json
 import sys
-import os
 import argparse
 from pathlib import Path
 from datetime import datetime
@@ -35,6 +34,7 @@ from shared.launchdarkly import (
     create_context_dict,
     inspect_agent_configs_sync,
     record_agent_execution,
+    shutdown_launchdarkly_sync,
 )
 from shared.pricing import PRICING, calculate_cost
 from shared.prompt import build_paper_prompt
@@ -42,12 +42,113 @@ from shared.metrics import track_generation_metrics, track_token_metrics, track_
 from shared.tools import common as common_tools
 
 
+def create_swarm_from_launchdarkly(agent_specs, entry_point_key: str):
+    """
+    Creates an OpenAI Swarm with agents dynamically fetched from LaunchDarkly.
+
+    Args:
+        agent_specs: List of agent specifications
+        entry_point_key: Agent key to use as entry point
+
+    Returns:
+        Tuple of (Swarm client, entry_agent, agent_dict)
+    """
+    from swarm import Swarm, Agent
+
+    if not agent_specs:
+        raise RuntimeError("No agent specs provided for swarm creation.")
+
+    # Import tool factory for dynamic loading
+    from factory import get_tool
+
+    # First pass: Create Agent objects without handoffs
+    agent_dict = {}
+    agents_by_key = {}
+    agent_specs_by_key = {}
+
+    for spec in agent_specs:
+        # Get tools for this agent using factory - NO hardcoded names
+        agent_tools = []
+        handoff_tool_name = None
+        for tool_name in spec.get("tools", []):
+            try:
+                tool_func = get_tool('openai_swarm', tool_name)
+                if tool_func:
+                    tool_def = getattr(common_tools, tool_name, None)
+                    if tool_def and getattr(tool_def, "_is_handoff_tool", False):
+                        handoff_tool_name = tool_name
+                        print(f"    ℹ️  Using '{tool_name}' as handoff tool for {spec['name']}")
+                    else:
+                        agent_tools.append(tool_func)
+                        print(f"    ✓ Loaded tool '{tool_name}' for {spec['name']}")
+                else:
+                    print(f"    ⚠️  Tool '{tool_name}' not found in factory for {spec['name']}")
+            except Exception as e:
+                print(f"    ⚠️  Could not load tool '{tool_name}' for {spec['name']}: {e}")
+
+        # Create agent without handoffs initially (will add handoffs in second pass)
+        instructions = spec.get("instructions") or ""
+        agent = Agent(
+            name=spec["name"],
+            model=spec["model"],
+            instructions=instructions or f"You are {spec['name']}",
+            functions=agent_tools  # Will add handoffs later
+        )
+
+        # Use config.key directly from LaunchDarkly instead of hardcoded mapping
+        agent_dict[spec["key"]] = agent
+        agents_by_key[spec["key"]] = agent
+        agent_specs_by_key[spec["key"]] = {
+            "key": spec["key"],
+            "name": spec["name"],
+            "handoff_tool_name": handoff_tool_name,
+        }
+
+        print(f"    ✓ Created agent: {spec['name']} (model: {spec['model']})")
+
+    # Second pass: Create handoff router from LaunchDarkly tool name
+    name_to_agent = {agent.name: agent for agent in agent_dict.values()}
+    key_to_agent = {key: agent for key, agent in agent_dict.items()}
+
+    for agent_key, agent in agent_dict.items():
+        spec = agent_specs_by_key.get(agent_key, {})
+        handoff_tool_name = spec.get("handoff_tool_name")
+        if not handoff_tool_name:
+            if len(agent_dict) > 1:
+                print(f"⚠️  No handoff tool configured for {agent.name}; handoff will be unavailable.")
+            continue
+
+        def create_handoff_router(tool_name):
+            def handoff_router(agent_name: str, message: str = ""):
+                """Transfer control to another agent."""
+                target = key_to_agent.get(agent_name) or name_to_agent.get(agent_name)
+                if not target:
+                    raise ValueError(f"Unknown agent: {agent_name}")
+                return target
+            handoff_router.__name__ = tool_name
+            return handoff_router
+
+        handoff_func = create_handoff_router(handoff_tool_name)
+        agent.functions = (agent.functions or []) + [handoff_func]
+        print(f"    ✓ Added handoff tool '{handoff_tool_name}' to {agent.name}")
+
+    # Determine entry point
+    entry_agent = agents_by_key.get(entry_point_key)
+    if not entry_agent:
+        print(f"⚠️  Entry point '{entry_point_key}' not found, using first agent")
+        entry_agent = list(agent_dict.values())[0]
+
+    print(f"✓ Entry point: {entry_agent.name}")
+
+    # Create Swarm client
+    client = Swarm()
+
+    return client, entry_agent, agent_dict
 
 
 def run_openai_swarm():
     """Run OpenAI Swarm gap analysis with LaunchDarkly tracking."""
     import time
-    from collections import defaultdict
     from typing import get_origin, get_args
     import inspect
     import swarm.core as swarm_core
@@ -156,121 +257,20 @@ def run_openai_swarm():
         agent_specs.append({
             "key": agent_key,
             "name": name_by_key.get(agent_key, agent_key),
+            "model": model_id,
             "instructions": instructions or "",
             "tools": tools,
         })
 
-        print(f"  ✓ Fetched config for {agent_key}")
+        print(f"  ✓ Fetched config for {agent_key} (model: {model_id})")
 
     if not agent_specs:
         print("❌ No enabled agent configs found in LaunchDarkly.")
+        shutdown_launchdarkly_sync()
         return
 
     entry_point_key = enabled_keys[0]
     print(f"✓ Found {len(agent_specs)} enabled agent configs\n")
-
-    # Create swarm helper function (merged from swarm_factory.py)
-    def create_swarm_from_launchdarkly(agent_specs, entry_point_key: str):
-        """
-        Creates an OpenAI Swarm with agents dynamically fetched from LaunchDarkly.
-
-        Args:
-            agent_specs: List of agent specifications
-            entry_point_key: Agent key to use as entry point
-
-        Returns:
-            Tuple of (Swarm client, entry_agent, agent_dict)
-        """
-        from swarm import Swarm, Agent
-
-        if not agent_specs:
-            raise RuntimeError("No agent specs provided for swarm creation.")
-
-        # Import tool factory for dynamic loading
-        from factory import get_tool
-
-        # First pass: Create Agent objects without handoffs
-        agent_dict = {}
-        agents_by_key = {}
-        agent_specs_by_key = {}
-
-        for spec in agent_specs:
-            # Get tools for this agent using factory - NO hardcoded names
-            agent_tools = []
-            handoff_tool_name = None
-            for tool_name in spec.get("tools", []):
-                try:
-                    tool_func = get_tool('openai_swarm', tool_name)
-                    if tool_func:
-                        tool_def = getattr(common_tools, tool_name, None)
-                        if tool_def and getattr(tool_def, "_is_handoff_tool", False):
-                            handoff_tool_name = tool_name
-                            print(f"    ℹ️  Using '{tool_name}' as handoff tool for {spec['name']}")
-                        else:
-                            agent_tools.append(tool_func)
-                            print(f"    ✓ Loaded tool '{tool_name}' for {spec['name']}")
-                    else:
-                        print(f"    ⚠️  Tool '{tool_name}' not found in factory for {spec['name']}")
-                except Exception as e:
-                    print(f"    ⚠️  Could not load tool '{tool_name}' for {spec['name']}: {e}")
-
-            # Create agent without handoffs initially (will add handoffs in second pass)
-            instructions = spec.get("instructions") or ""
-            agent = Agent(
-                name=spec["name"],
-                instructions=instructions or f"You are {spec['name']}",
-                functions=agent_tools  # Will add handoffs later
-            )
-
-            # Use config.key directly from LaunchDarkly instead of hardcoded mapping
-            agent_dict[spec["key"]] = agent
-            agents_by_key[spec["key"]] = agent
-            agent_specs_by_key[spec["key"]] = {
-                "key": spec["key"],
-                "name": spec["name"],
-                "handoff_tool_name": handoff_tool_name,
-            }
-
-            print(f"    ✓ Created agent: {spec['name']}")
-
-        # Second pass: Create handoff router from LaunchDarkly tool name
-        name_to_agent = {agent.name: agent for agent in agent_dict.values()}
-        key_to_agent = {key: agent for key, agent in agent_dict.items()}
-
-        for agent_key, agent in agent_dict.items():
-            spec = agent_specs_by_key.get(agent_key, {})
-            handoff_tool_name = spec.get("handoff_tool_name")
-            if not handoff_tool_name:
-                if len(agent_dict) > 1:
-                    print(f"⚠️  No handoff tool configured for {agent.name}; handoff will be unavailable.")
-                continue
-
-            def create_handoff_router(tool_name):
-                def handoff_router(agent_name: str, message: str = ""):
-                    """Transfer control to another agent."""
-                    target = key_to_agent.get(agent_name) or name_to_agent.get(agent_name)
-                    if not target:
-                        raise ValueError(f"Unknown agent: {agent_name}")
-                    return target
-                handoff_router.__name__ = tool_name
-                return handoff_router
-
-            handoff_func = create_handoff_router(handoff_tool_name)
-            agent.functions = (agent.functions or []) + [handoff_func]
-            print(f"    ✓ Added handoff tool '{handoff_tool_name}' to {agent.name}")
-
-        # Determine entry point
-        entry_agent = agents_by_key.get(entry_point_key)
-        if not entry_agent:
-            print(f"⚠️  Entry point '{entry_point_key}' not found, using first agent")
-            entry_agent = list(agent_dict.values())[0]
-
-        print(f"✓ Entry point: {entry_agent.name}")
-
-        # Create Swarm client
-        client = Swarm()
-
-        return client, entry_agent, agent_dict
 
     def function_to_json_with_items(func) -> dict:
         """Patch Swarm tool schemas to include array items."""
@@ -476,7 +476,6 @@ def run_openai_swarm():
             )
 
     print("  ✓ Tracked to AI Config Monitoring")
-    ld_client.flush()
 
     print(f"📊 Execution time: {execution_time:.2f}s")
     print(f"🔄 Total iterations: {iterations}\n")
@@ -528,7 +527,7 @@ def run_openai_swarm():
     print(f"📊 Metadata saved to: {metadata_file}")
 
     print("\n🔒 Closing LaunchDarkly client...")
-    ld_client.close()
+    shutdown_launchdarkly_sync()
     print("✓ Client closed\n")
 
 

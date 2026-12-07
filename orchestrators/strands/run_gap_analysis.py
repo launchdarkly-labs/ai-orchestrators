@@ -31,7 +31,6 @@ from strands.models.anthropic import AnthropicModel
 from strands.agent.conversation_manager.sliding_window_conversation_manager import (
     SlidingWindowConversationManager
 )
-from strands.types.exceptions import MaxTokensReachedException
 
 # Shared imports
 from shared.metadata import create_execution_metadata, AgentConfig
@@ -43,6 +42,7 @@ from shared.launchdarkly import (
     inspect_agent_configs,
     pick_model_parameters,
     record_agent_execution,
+    shutdown_launchdarkly,
 )
 from shared.pricing import PRICING, calculate_cost
 from shared.prompt import build_paper_prompt
@@ -216,7 +216,7 @@ async def run_strands_swarm(
         # Pass through allowlisted model parameters (never spread raw parameters)
         params = pick_model_parameters(
             model_params,
-            allowlist=frozenset({"stop_sequences", "top_p", "top_k"}),
+            allowlist=frozenset({"stop_sequences"}),
         ) or None
 
         # Load tools dynamically from active variation (SEC-9507)
@@ -540,11 +540,8 @@ async def run_strands_swarm(
 
         print(f"  ✓ Tracked {agent_metadata[agent_key]}: {metrics['total_tokens']} tokens, ttft: {metrics['time_to_first_token']:.2f}s" if metrics['time_to_first_token'] else f"  ✓ Tracked {agent_metadata[agent_key]}: {metrics['total_tokens']} tokens")
 
-    # Flush events to ensure delivery
-    ld_client.flush()
-
-    # Close clients
-    ld_client.close()
+    # Flush events and shut down LaunchDarkly AI SDK client
+    await shutdown_launchdarkly()
 
     # Return results
     return {

@@ -10,10 +10,9 @@ import sys
 import os
 import time
 import asyncio
-import requests
 from pathlib import Path
 from datetime import datetime
-from typing import Dict, List, Tuple, Any
+from typing import Dict, Tuple, Any
 
 # Load environment variables
 project_root = Path(__file__).parent.parent.parent
@@ -33,7 +32,6 @@ from autogen_agentchat.messages import TextMessage
 from autogen_ext.models.anthropic import AnthropicChatCompletionClient
 
 # Shared imports
-from shared.metadata import create_execution_metadata, AgentConfig
 from shared.launchdarkly import (
     init_launchdarkly_client,
     fetch_agent_configs_from_api,
@@ -41,6 +39,7 @@ from shared.launchdarkly import (
     create_context_dict,
     inspect_agent_configs,
     record_agent_execution,
+    shutdown_launchdarkly,
 )
 from shared.pricing import PRICING, calculate_cost
 from shared.prompt import build_paper_prompt
@@ -90,7 +89,6 @@ async def run_autogen_swarm(
     fetched_configs, agent_metadata = await inspect_agent_configs(items, context_dict)
 
     # Process configs and create agents
-    agents = []
     agent_dict = {}
     key_to_name = {}
     name_to_key = {}
@@ -432,9 +430,6 @@ async def run_autogen_swarm(
 
         print(f"  ✓ Tracked {agent_metadata[key]}: {metrics['total_tokens']} tokens, ttft: {metrics['time_to_first_token']:.2f}s" if metrics['time_to_first_token'] else f"  ✓ Tracked {agent_metadata[key]}: {metrics['total_tokens']} tokens")
 
-    # Flush events to ensure delivery
-    ld_client.flush()
-
     # Extract final output from TaskResult if available, otherwise fall back to message_contents
     final_output = ""
 
@@ -449,11 +444,9 @@ async def run_autogen_swarm(
             return s.rstrip().removesuffix("TERMINATE").rstrip()
 
         # Find the gap synthesizer agent ID
-        gap_synthesizer_key = None
         gap_synthesizer_id = None
         for key, info in agent_dict.items():
             if 'gap' in key.lower() or 'synthesizer' in info['name'].lower():
-                gap_synthesizer_key = key
                 gap_synthesizer_id = info['agent_id']
                 break
 
@@ -502,7 +495,7 @@ async def run_autogen_swarm(
 
         if final_outputs:
             final_output = "\n\n".join(final_outputs)
-            print(f"📄 Extracted output from message_contents (fallback)")
+            print("📄 Extracted output from message_contents (fallback)")
 
     if not final_output:
         final_output = "No analysis output captured. Check transcript for details."
@@ -523,8 +516,8 @@ async def run_autogen_swarm(
                 msg_data['models_usage'] = msg.models_usage
             transcript_data.append(msg_data)
 
-    # Close clients
-    ld_client.close()
+    # Flush events and shut down LaunchDarkly AI SDK client
+    await shutdown_launchdarkly()
 
     # Return results
     return {

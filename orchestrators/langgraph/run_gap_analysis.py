@@ -13,7 +13,7 @@ import asyncio
 import re
 from pathlib import Path
 from datetime import datetime
-from typing import Dict, List, Any, Tuple, Optional, Annotated
+from typing import Dict, List, Any, Tuple, Optional
 
 # Load environment variables
 project_root = Path(__file__).parent.parent.parent
@@ -289,7 +289,6 @@ async def run_langgraph_swarm(
     }
 
     langraph_agents = []
-    agent_trackers = {}
 
     for key, info in agent_dict.items():
         # Map provider to LangChain
@@ -331,23 +330,6 @@ async def run_langgraph_swarm(
             name=info['name'],
         )
 
-        # Create context with agent for tracking
-        agent_context = create_context(execution_id, orchestrator=orchestrator, agent=key)
-
-        # Get FRESH tracker for this agent
-        fresh_config = ai_client.agent_config(
-            key=key,
-            context=agent_context,
-            default_value=AIAgentConfigDefault(enabled=False)
-        )
-
-        # Store tracker for metrics extraction
-        agent_trackers[info['name']] = {
-            'tracker': fresh_config.tracker,
-            'agent_key': key,
-            'model_id': info['model_id']
-        }
-
         langraph_agents.append(base_agent)
 
     # First enabled agent is the entry point
@@ -360,7 +342,6 @@ async def run_langgraph_swarm(
     swarm_graph = create_swarm(
         langraph_agents,
         default_active_agent=entry_agent_name,
-        max_agent_calls=20  # Limit to prevent infinite loops
     )
     swarm = swarm_graph.compile()
 
@@ -586,11 +567,8 @@ async def run_langgraph_swarm(
             else:
                 print(f"  ✓ Tracked {agent_metadata[key]}: {metrics['total_tokens']} tokens")
 
-    # Flush events to ensure delivery
-    ld_client.flush()
-
-    # Close clients
-    ld_client.close()
+    # Flush events and shut down LaunchDarkly AI SDK client
+    await shutdown_launchdarkly()
 
     # Return results
     return {

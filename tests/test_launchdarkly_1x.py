@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import ast
+import shutil
+import subprocess
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import yaml
@@ -17,6 +20,8 @@ def test_pick_model_parameters_filters_unlisted_keys() -> None:
     raw = {
         "max_tokens": 2048,
         "temperature": 0.2,
+        "top_p": 0.9,
+        "top_k": 40,
         "tools": [{"name": "cluster_approaches"}],
         "custom_knob": "drop-me",
     }
@@ -124,3 +129,60 @@ def test_inspect_agent_configs_evaluates_all_items() -> None:
     assert metadata == {"approach-analyzer": "Research Approach Analyzer"}
     assert inspected_map["approach-analyzer"].enabled is True
     assert inspected_map["approach-analyzer"].model_name == "claude-sonnet-5-5"
+
+
+def test_orchestrator_runners_have_no_undefined_names() -> None:
+    ruff_bin = shutil.which("ruff")
+    assert ruff_bin is not None, "ruff must be installed in the test environment"
+
+    targets = [
+        str(REPO_ROOT / "orchestrators" / "langgraph" / "run_gap_analysis.py"),
+        str(REPO_ROOT / "orchestrators" / "openai_swarm" / "run_gap_analysis.py"),
+        str(REPO_ROOT / "orchestrators" / "strands" / "run_gap_analysis.py"),
+        str(REPO_ROOT / "orchestrators" / "autogen" / "run_gap_analysis.py"),
+    ]
+    proc = subprocess.run(
+        [ruff_bin, "check", "--select", "F821,E9", *targets],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Undefined names or syntax errors found:\n{proc.stdout}\n{proc.stderr}"
+
+
+def test_openai_swarm_passes_launchdarkly_model_to_agent() -> None:
+    from orchestrators.openai_swarm import run_gap_analysis as swarm_runner
+
+    agent_specs = [
+        {
+            "key": "approach-analyzer",
+            "name": "Research Approach Analyzer",
+            "model": "gpt-6-luna",
+            "instructions": "Analyze paper approaches.",
+            "tools": [],
+        }
+    ]
+
+    with patch("swarm.Swarm", return_value=MagicMock()):
+        _, entry_agent, agent_dict = swarm_runner.create_swarm_from_launchdarkly(
+            agent_specs=agent_specs,
+            entry_point_key="approach-analyzer",
+        )
+
+    assert entry_agent.model == "gpt-6-luna"
+    assert agent_dict["approach-analyzer"].model == "gpt-6-luna"
+
+    source = (REPO_ROOT / "orchestrators" / "openai_swarm" / "run_gap_analysis.py").read_text()
+    tree = ast.parse(source)
+    agent_calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "Agent"
+    ]
+    assert agent_calls, "Expected Agent(...) call in OpenAI Swarm runner"
+    assert any(
+        any(kw.arg == "model" for kw in call.keywords)
+        for call in agent_calls
+    ), "OpenAI Swarm Agent(...) call must pass model= from LaunchDarkly config"

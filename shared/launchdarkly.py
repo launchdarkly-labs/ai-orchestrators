@@ -40,8 +40,6 @@ MODEL_PARAM_ALLOWLIST = frozenset(
         "max_completion_tokens",
         "stop",
         "stop_sequences",
-        "top_p",
-        "top_k",
         "seed",
         "reasoning_effort",
     }
