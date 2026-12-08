@@ -1,39 +1,38 @@
 #!/usr/bin/env python3
-"""Test all 5 orchestrators getting their configs from LaunchDarkly."""
+"""Test all 5 orchestrators getting their configs from LaunchDarkly AI SDK 1.x."""
+
+import asyncio
 import os
-import sys
-import time
 from pathlib import Path
 
 from dotenv import load_dotenv
+from launchdarkly_ai_server import init_client, inspect_config, shutdown
+
 load_dotenv(Path(__file__).parent.parent / ".env")
 
-import ldclient
-from ldclient import Context
-from ldclient.config import Config
-from ldai.client import LDAIClient, AICompletionConfigDefault
 
-# Init
-sdk_key = os.environ.get("LD_CHEATSHEET_SDK_KEY") or os.environ.get("LD_SDK_KEY")
-ldclient.set_config(Config(sdk_key=sdk_key))
-ld_client = ldclient.get()
-time.sleep(1)
+async def main() -> None:
+    sdk_key = os.environ.get("LD_CHEATSHEET_SDK_KEY") or os.environ.get("LD_SDK_KEY")
+    await init_client({"sdkKey": sdk_key})
 
-ai_client = LDAIClient(ld_client)
-default = AICompletionConfigDefault(enabled=False)
+    print("=" * 60)
+    print("LaunchDarkly Orchestrator Routing Demo (AI SDK 1.x)")
+    print("=" * 60)
 
-print("=" * 60)
-print("LaunchDarkly Orchestrator Routing Demo")
-print("=" * 60)
+    for orchestrator in ["strands", "langgraph", "llamaindex", "lyzr", "bedrock"]:
+        context = {"kind": "user", "key": f"user-{orchestrator}", "orchestrator": orchestrator}
+        inspected = await inspect_config("orchestrator-config", context)
+        cfg = inspected.get("config") or {}
+        prompt = cfg.get("instructions") or (cfg.get("messages") or [{}])[0].get("content", "N/A")
 
-for orchestrator in ["strands", "langgraph", "llamaindex", "lyzr", "bedrock"]:
-    context = Context.builder(f"user-{orchestrator}").kind("user").set("orchestrator", orchestrator).build()
-    config = ai_client.config("orchestrator-config", context, default)
+        print(f"\n[{orchestrator.upper()}]")
+        print(f"  Enabled: {inspected.get('enabled')}")
+        print(f"  Model:   {(cfg.get('model') or {}).get('name', 'N/A')}")
+        print(f"  Prompt:  {prompt}")
 
-    print(f"\n[{orchestrator.upper()}]")
-    print(f"  Enabled: {config.enabled}")
-    print(f"  Model:   {config.model.name if config.model else 'N/A'}")
-    print(f"  Prompt:  {config.messages[0].content if config.messages else 'N/A'}")
+    await shutdown()
+    print("\n" + "=" * 60)
 
-ld_client.close()
-print("\n" + "=" * 60)
+
+if __name__ == "__main__":
+    asyncio.run(main())

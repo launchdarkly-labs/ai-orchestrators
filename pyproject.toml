@@ -1,0 +1,46 @@
+[project]
+name = "ai-orchestrators"
+version = "0.2.0"
+description = "Comparative evaluation of AI orchestrator frameworks backed by LaunchDarkly AI SDK 1.x."
+requires-python = ">=3.12"
+dependencies = [
+    # LaunchDarkly AI SDK 1.x
+    "launchdarkly-server-sdk>=9.18.4,<10",
+    "launchdarkly-ai-server>=1.1.0",
+    # Orchestration frameworks
+    "strands-agents>=1.0.0",
+    "strands-agents-tools>=0.2.0",
+    "langgraph>=1.0.0",
+    "langchain>=1.0.0",
+    "langchain-anthropic>=1.0.0",
+    "langchain-openai>=1.0.0",
+    "langchain-aws>=0.2.0",
+    "langchain-core>=1.0.0",
+    "langgraph-swarm>=0.0.11",
+    "swarm @ git+https://github.com/openai/swarm.git",
+    # Model providers
+    "anthropic>=0.40.0",
+    "openai>=1.0.0",
+    "boto3>=1.28.0",
+    "botocore>=1.31.0",
+    # Utilities and data processing
+    "requests>=2.31.0",
+    "python-dotenv>=1.0.0",
+    "PyYAML>=6.0",
+    "PyPDF2>=3.0.0",
+    "arxiv>=2.0.0",
+    "reportlab>=4.0.0",
+    "pillow>=10.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.0",
+    "ruff>=0.9.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

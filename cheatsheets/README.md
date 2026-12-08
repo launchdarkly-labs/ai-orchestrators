@@ -27,12 +27,34 @@ Output:
 ## How It Works
 
 ```python
-# Set orchestrator in context
-context = Context.builder("user-123").kind("user").set("orchestrator", "strands").build()
+from launchdarkly_ai_server import (
+    create_handler,
+    execute_and_track,
+    init_client,
+    inspect_config,
+    shutdown,
+)
 
-# Get variation for that orchestrator
-config = ai_client.config("orchestrator-config", context, default)
-# -> Returns Strands variation with its system prompt
+# Initialize LaunchDarkly AI SDK 1.x
+await init_client({"sdkKey": sdk_key})
+
+# Set orchestrator in context
+context = {"kind": "user", "key": "user-123", "orchestrator": "strands"}
+
+# Inspect the targeted variation for that orchestrator
+inspected = await inspect_config("orchestrator-config", context)
+# -> Returns Strands variation with its system prompt and model config
+
+# Execute and emit AI Config Monitoring telemetry
+tracked = await execute_and_track(
+    config_key="orchestrator-config",
+    config=inspected["config"],
+    meta=inspected.get("meta") or {},
+    user_context=context,
+    handler=create_handler(("anthropic", "agent"), run_agent),
+    user_input="What is 2+2?",
+)
+await shutdown()
 ```
 
 ## Targeting Rules

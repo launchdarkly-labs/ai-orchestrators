@@ -18,7 +18,7 @@ echo
 # 1. Check Python version
 echo -e "${YELLOW}📋 Checking prerequisites...${NC}"
 PYTHON_VERSION=$(python3 --version 2>&1 | grep -oE '[0-9]+\.[0-9]+' | head -1)
-REQUIRED_VERSION="3.10"
+REQUIRED_VERSION="3.12"
 
 if [ "$(printf '%s\n' "$REQUIRED_VERSION" "$PYTHON_VERSION" | sort -V | head -n1)" != "$REQUIRED_VERSION" ]; then
     echo -e "${RED}❌ Python $REQUIRED_VERSION+ required (found $PYTHON_VERSION)${NC}"
@@ -41,8 +41,8 @@ source .venv/bin/activate
 # 4. Install dependencies
 echo -e "\n${YELLOW}📦 Installing dependencies...${NC}"
 pip install -q --upgrade pip
-pip install -q ldai ldclient python-dotenv arxiv PyPDF2 requests
-pip install -q strands-sdk langgraph autogen-agentchat swarm anthropic openai
+pip install -q "launchdarkly-server-sdk>=9.18.4,<10" "launchdarkly-ai-server>=1.1.0" python-dotenv arxiv PyPDF2 requests PyYAML
+pip install -q strands-agents langgraph langchain langchain-anthropic langchain-openai autogen-agentchat anthropic openai
 echo -e "${GREEN}✓ All dependencies installed${NC}"
 
 # 5. Check environment variables

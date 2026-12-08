@@ -17,23 +17,25 @@ class AgentConfig:
     role: str
     model: str
     provider: str
-    temperature: float
     tools: List[str]
     instructions_preview: str  # First 200 chars of instructions
+    temperature: Optional[float] = None
     tokens_used: int = 0  # Tokens used by this agent during execution
 
     def to_dict(self) -> Dict:
-        return {
+        data = {
             "key": self.key,
             "name": self.name,
             "role": self.role,
             "model": self.model,
             "provider": self.provider,
-            "temperature": self.temperature,
             "tools": self.tools,
             "instructions_preview": self.instructions_preview,
-            "tokens_used": self.tokens_used
+            "tokens_used": self.tokens_used,
         }
+        if self.temperature is not None:
+            data["temperature"] = self.temperature
+        return data
 
 
 @dataclass
@@ -122,7 +124,8 @@ class ExecutionMetadata:
             lines.append(f"  {i}. {agent.name}")
             lines.append(f"     Role: {agent.role}")
             lines.append(f"     Model: {agent.model} ({agent.provider})")
-            lines.append(f"     Temperature: {agent.temperature}")
+            if agent.temperature is not None:
+                lines.append(f"     Temperature: {agent.temperature}")
             if agent.tokens_used > 0:
                 lines.append(f"     Tokens Used: {agent.tokens_used:,}")
             if agent.tools:
