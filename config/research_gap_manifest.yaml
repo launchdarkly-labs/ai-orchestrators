@@ -136,14 +136,14 @@ project:
       name: "Research Approach Analyzer"
       order: 2
       provider: "anthropic"
-      modelId: "claude-sonnet-5-5"
+      modelId: "claude-sonnet-5"
 
       variations:
         - key: "analyzer-claude"
           name: "Approach Analyzer Claude"
           modelConfig:
             provider: "anthropic"
-            modelId: "claude-sonnet-5-5"
+            modelId: "claude-sonnet-5"
           tools: ["handoff_to_agent", "cluster_approaches"]
           instructions: |
             SWARM CONTEXT: You are part of a 3-agent swarm. Available agents:
@@ -230,14 +230,14 @@ project:
       name: "Contradiction Detection Specialist"
       order: 3
       provider: "anthropic"
-      modelId: "claude-sonnet-5-5"
+      modelId: "claude-sonnet-5"
 
       variations:
         - key: "detector-claude"
           name: "Contradiction Detector Claude"
           modelConfig:
             provider: "anthropic"
-            modelId: "claude-sonnet-5-5"
+            modelId: "claude-sonnet-5"
           tools: ["handoff_to_agent", "detect_contradictions"]
           instructions: |
             SWARM CONTEXT: You are part of a 3-agent swarm. Available agents:
@@ -322,14 +322,14 @@ project:
       name: "Research Gap Synthesizer"
       order: 4
       provider: "anthropic"
-      modelId: "claude-sonnet-5-5"
+      modelId: "claude-sonnet-5"
 
       variations:
         - key: "synthesizer-claude"
           name: "Gap Synthesizer Claude"
           modelConfig:
             provider: "anthropic"
-            modelId: "claude-sonnet-5-5"
+            modelId: "claude-sonnet-5"
           tools: ["identify_research_gaps"]
           instructions: |
             SWARM CONTEXT: You are part of a 3-agent swarm. Available agents:
@@ -594,5 +594,5 @@ project:
 
 # Model config key mapping
 modelConfigKeys:
-  "anthropic.claude-sonnet-5-5": "Anthropic.claude-sonnet-5-5"
+  "anthropic.claude-sonnet-5": "Anthropic.claude-sonnet-5"
   "openai.gpt-6-luna": "OpenAI.gpt-6-luna"

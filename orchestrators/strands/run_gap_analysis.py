@@ -219,7 +219,7 @@ async def run_strands_swarm(
             allowlist=frozenset({"stop_sequences"}),
         ) or None
 
-        # Load tools dynamically from active variation (SEC-9507)
+        # Load tools dynamically from active variation
         tools = []
         tool_names = []
         for tool_name in config.tool_names:

@@ -115,7 +115,7 @@ async def run_autogen_swarm(
         # Get model info
         model_id = config.model_name
 
-        # Load tools dynamically from active variation (SEC-9507)
+        # Load tools dynamically from active variation
         tools = []
         handoff_tool_name = None
 

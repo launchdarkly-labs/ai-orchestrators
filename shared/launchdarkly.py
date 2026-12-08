@@ -58,7 +58,7 @@ class InspectedAgentConfig:
 
     @property
     def model_name(self) -> str:
-        raw = (self.config.get("model") or {}).get("name") or "claude-sonnet-5-5"
+        raw = (self.config.get("model") or {}).get("name") or "claude-sonnet-5"
         return raw.removeprefix("anthropic/")
 
     @property
@@ -85,7 +85,7 @@ class InspectedAgentConfig:
 
     @property
     def tool_names(self) -> list[str]:
-        """Return all tool names attached to the active variation (SEC-9507)."""
+        """Return all tool names attached to the active variation."""
         names: list[str] = []
         raw_tools = self.config.get("tools")
         if isinstance(raw_tools, Mapping):

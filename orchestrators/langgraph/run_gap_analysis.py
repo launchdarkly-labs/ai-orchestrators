@@ -212,7 +212,7 @@ async def run_langgraph_swarm(
 
         print(f"    📌 Model from LaunchDarkly: {model_id} -> LangChain: {langchain_model_id}")
 
-        # Load tools dynamically from active variation (SEC-9507)
+        # Load tools dynamically from active variation
         tools = []
         tool_names = []
         requested_tool_names = []

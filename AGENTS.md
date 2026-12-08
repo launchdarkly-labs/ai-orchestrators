@@ -36,7 +36,7 @@ Comparative evaluation of multi-agent AI orchestrators (LangGraph, Strands, Open
 ## SDK 1.x guardrails
 
 - Do not reintroduce `ldai` or `launchdarkly-server-sdk-ai` 0.x imports.
-- Do not hardcode `temperature` in manifests or runner model constructors (Claude 5.5 and GPT-6 reject it).
+- Do not hardcode `temperature` in manifests or runner model constructors (`MODEL_PARAM_ALLOWLIST` in `shared/launchdarkly.py` omits `temperature` to keep runs comparable across orchestrators).
 - Filter `model.parameters` through `pick_model_parameters()` rather than spreading raw config dicts into provider constructors.
 - Extract LangChain message text via `AIMessage.text` before falling back to `content`.
 - OpenTelemetry span content capture defaults to `True`; call `configure(options=SDKOptions(capture_content=False))` to suppress prompt and response text on spans.

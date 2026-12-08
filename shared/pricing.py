@@ -5,7 +5,7 @@ Centralized pricing per 1K tokens for cost estimation across current and legacy 
 
 PRICING = {
     # Claude models
-    "claude-sonnet-5-5": {"input": 0.003, "output": 0.015},
+    "claude-sonnet-5": {"input": 0.002, "output": 0.010},
     "claude-haiku-5-5": {"input": 0.001, "output": 0.005},
     "claude-opus-5-5": {"input": 0.015, "output": 0.075},
     "claude-sonnet-4-5": {"input": 0.003, "output": 0.015},

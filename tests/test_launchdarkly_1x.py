@@ -35,7 +35,7 @@ def test_inspected_agent_config_extracts_model_and_tools() -> None:
         enabled=True,
         config={
             "model": {
-                "name": "anthropic/claude-sonnet-5-5",
+                "name": "anthropic/claude-sonnet-5",
                 "parameters": {"max_tokens": 4096},
             },
             "provider": {"name": "anthropic"},
@@ -47,7 +47,7 @@ def test_inspected_agent_config_extracts_model_and_tools() -> None:
         },
         meta={"variationKey": "analyzer-claude", "version": 2},
     )
-    assert inspected.model_name == "claude-sonnet-5-5"
+    assert inspected.model_name == "claude-sonnet-5"
     assert inspected.provider_name == "anthropic"
     assert inspected.variation_key == "analyzer-claude"
     assert inspected.tool_names == ["cluster_approaches", "handoff_to_agent"]
@@ -60,7 +60,7 @@ def test_record_agent_execution_emits_ai_monitoring_events() -> None:
         name="Research Approach Analyzer",
         enabled=True,
         config={
-            "model": {"name": "claude-sonnet-5-5"},
+            "model": {"name": "claude-sonnet-5"},
             "provider": {"name": "anthropic"},
         },
         meta={"variationKey": "analyzer-claude", "version": 1},
@@ -97,11 +97,11 @@ def test_manifest_has_no_hardcoded_temperature_and_uses_current_models() -> None
             custom = variation.get("customParameters") or {}
             assert "temperature" not in custom
             model_id = variation["modelConfig"]["modelId"]
-            assert model_id in {"claude-sonnet-5-5", "gpt-6-luna"}
+            assert model_id in {"claude-sonnet-5", "gpt-6-luna"}
 
 
 def test_pricing_supports_current_models() -> None:
-    assert calculate_cost("claude-sonnet-5-5", 1000, 1000) > 0
+    assert calculate_cost("claude-sonnet-5", 1000, 1000) > 0
     assert calculate_cost("gpt-6-luna", 1000, 1000) > 0
 
 
@@ -116,7 +116,7 @@ def test_inspect_agent_configs_evaluates_all_items() -> None:
             return_value={
                 "enabled": True,
                 "config": {
-                    "model": {"name": "claude-sonnet-5-5"},
+                    "model": {"name": "claude-sonnet-5"},
                     "provider": {"name": "anthropic"},
                     "instructions": "Hello",
                 },
@@ -128,7 +128,7 @@ def test_inspect_agent_configs_evaluates_all_items() -> None:
 
     assert metadata == {"approach-analyzer": "Research Approach Analyzer"}
     assert inspected_map["approach-analyzer"].enabled is True
-    assert inspected_map["approach-analyzer"].model_name == "claude-sonnet-5-5"
+    assert inspected_map["approach-analyzer"].model_name == "claude-sonnet-5"
 
 
 def test_orchestrator_runners_have_no_undefined_names() -> None:
