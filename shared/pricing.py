@@ -6,13 +6,13 @@ Centralized pricing per 1K tokens for cost estimation across current and legacy 
 PRICING = {
     # Claude models
     "claude-sonnet-5": {"input": 0.002, "output": 0.010},
-    "claude-haiku-5-5": {"input": 0.001, "output": 0.005},
-    "claude-opus-5-5": {"input": 0.015, "output": 0.075},
+    "claude-haiku-5-5": {"input": 0.0001, "output": 0.0005},
+    "claude-opus-5-5": {"input": 0.004, "output": 0.020},
     "claude-sonnet-4-5": {"input": 0.003, "output": 0.015},
     "claude-3-5-sonnet-20241022": {"input": 0.003, "output": 0.015},
     # OpenAI models
-    "gpt-6-luna": {"input": 0.002, "output": 0.008},
-    "gpt-6.1-terra": {"input": 0.005, "output": 0.020},
+    "gpt-6-luna": {"input": 0.0001, "output": 0.0005},
+    "gpt-6.1-terra": {"input": 0.001, "output": 0.005},
     "gpt-6.2-sol": {"input": 0.010, "output": 0.040},
     "gpt-5": {"input": 0.015, "output": 0.075},
 }
