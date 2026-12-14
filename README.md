@@ -1,6 +1,6 @@
 # AI Orchestrator Comparison
 
-Comparative evaluation of AI orchestrator frameworks (LangGraph, Strands, OpenAI Swarm, and AutoGen) sharing centralized [LaunchDarkly AI configs](https://launchdarkly.com/docs/home/agentcontrol?utm_source=github&utm_medium=referral&utm_campaign=devrel_fy27&utm_content=scarlett_ai_orchestrators) via `launchdarkly-ai-server` 1.x (Python 3.12+). Need an account? [Sign up for LaunchDarkly](https://app.launchdarkly.com/signup?utm_source=github&utm_medium=referral&utm_campaign=devrel_fy27&utm_content=scarlett_ai_orchestrators).
+Comparative evaluation of AI orchestrator frameworks (LangGraph, Strands, OpenAI Swarm, and AutoGen) sharing centralized [LaunchDarkly AI configs](https://launchdarkly.com/docs/home/agentcontrol?utm_source=github&utm_medium=sample_repo&utm_campaign=devrel&utm_term=agent_control&utm_content=ai_orchestrators_readme) via `launchdarkly-ai-server` 1.x (Python 3.12+). Need an account? [Sign up for LaunchDarkly](https://app.launchdarkly.com/signup).
 
 ## Repository Structure
 
