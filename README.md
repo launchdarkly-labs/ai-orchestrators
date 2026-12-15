@@ -10,7 +10,7 @@ A research-gap-analysis workflow (`intake → [approach-analyzer ∥ contradicti
 
 The suite hangs on one intentional design decision: a shared ~100-line **dispatcher** (`orchestrators/dispatcher.py`) owns the walk in A/B — holding traversal byte-identical so framework execution paths compare cleanly — then serves as the **control arm** when C makes the walk itself the treatment. An orchestrator is really a *context manager*: what it carries between nodes is the lever C measures, and on this input-heavy workload it can swing the token bill more than the framework tax.
 
-Sequel to [*Framework-Agnostic AI Swarms*](https://launchdarkly.com/docs/tutorials/ai-orchestrators).
+Sequel to [*Framework-Agnostic AI Swarms*](https://launchdarkly.com/docs/tutorials/ai-orchestrators?utm_source=github&utm_medium=sample_repo&utm_campaign=devrel&utm_term=agent_control&utm_content=ai_orchestrators_graph_experiments).
 
 ## Setup
 
