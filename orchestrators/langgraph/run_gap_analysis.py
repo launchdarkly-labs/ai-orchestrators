@@ -13,7 +13,7 @@ import asyncio
 import re
 from pathlib import Path
 from datetime import datetime
-from typing import Dict, List, Any, Tuple, Optional, Annotated
+from typing import Dict, List, Any, Tuple, Optional
 
 # Load environment variables
 project_root = Path(__file__).parent.parent.parent
@@ -24,10 +24,6 @@ sys.path.insert(0, str(project_root / 'shared' / 'tools'))
 from dotenv import load_dotenv
 load_dotenv(project_root / '.env')
 
-# LaunchDarkly imports
-from ldai.client import AIAgentConfigDefault
-from ldai.tracker import TokenUsage
-
 # LangGraph imports
 from langchain.chat_models import init_chat_model
 from langchain.agents import create_agent
@@ -35,7 +31,16 @@ from langgraph_swarm import create_swarm, create_handoff_tool
 
 # Shared imports
 from shared.metadata import create_execution_metadata, AgentConfig
-from shared.launchdarkly import init_launchdarkly_clients, fetch_agent_configs_from_api, create_context, build_agent_requests
+from shared.launchdarkly import (
+    init_launchdarkly_client,
+    fetch_agent_configs_from_api,
+    create_context,
+    create_context_dict,
+    inspect_agent_configs,
+    pick_model_parameters,
+    record_agent_execution,
+    shutdown_launchdarkly,
+)
 from shared.pricing import PRICING, calculate_cost
 from shared.prompt import build_paper_prompt
 from shared.metrics import track_generation_metrics, track_token_metrics, track_cost_metric
@@ -160,8 +165,8 @@ async def run_langgraph_swarm(
     Returns dict with results, metrics, and metadata.
     """
 
-    # Initialize LaunchDarkly clients
-    ld_client, ai_client = init_launchdarkly_clients()
+    # Initialize LaunchDarkly AI SDK 1.x client
+    ld_client = await init_launchdarkly_client()
 
     # Fetch agent list from LaunchDarkly API
     items = fetch_agent_configs_from_api()
@@ -171,13 +176,10 @@ async def run_langgraph_swarm(
     items_sorted = items
 
     # Create THE context - use execution_id as key for proper tracking
-    context = create_context(execution_id, orchestrator=orchestrator)
+    context_dict = create_context_dict(execution_id, orchestrator=orchestrator)
 
-    # Build requests for all agents
-    agent_requests, agent_metadata = build_agent_requests(items_sorted)
-
-    # Fetch all configs in one call with our context
-    fetched_configs = ai_client.agent_configs(agent_requests, context)
+    # Evaluate all configs via launchdarkly-ai-server 1.x inspect_config
+    fetched_configs, agent_metadata = await inspect_agent_configs(items_sorted, context_dict)
 
     # Process configs and create agents
     agent_dict = {}
@@ -201,34 +203,20 @@ async def run_langgraph_swarm(
         name_to_key[name] = key
 
         # Get model info from LaunchDarkly config
-        model_id = config.model.name if config.model else "claude-sonnet-4-5"
-
-        # Strip provider prefix if present
-        if model_id.startswith("anthropic/"):
-            model_id = model_id.replace("anthropic/", "")
+        model_id = config.model_name
 
         # Use the model from LaunchDarkly directly
-        langchain_model_id = model_id  # Use what LaunchDarkly provides
+        langchain_model_id = model_id
 
-        # For pricing, map to our pricing key format
-        if "sonnet" in model_id.lower() and "4-5" in model_id:
-            pricing_model_id = "claude-sonnet-4-5"
-        else:
-            pricing_model_id = model_id
+        pricing_model_id = model_id
 
         print(f"    📌 Model from LaunchDarkly: {model_id} -> LangChain: {langchain_model_id}")
 
-        # Get tools from config
-        config_dict = config.to_dict()
-        model_params = config_dict.get('model', {}).get('parameters', {})
-        tool_configs = model_params.get('tools', [])
-
-        # Load tools dynamically
+        # Load tools dynamically from active variation
         tools = []
         tool_names = []
         requested_tool_names = []
-        for tool_config in tool_configs:
-            tool_name = tool_config.get('name') if isinstance(tool_config, dict) else str(tool_config)
+        for tool_name in config.tool_names:
             requested_tool_names.append(tool_name)
 
             # Skip handoff tools - handled dynamically using agent names from LaunchDarkly
@@ -251,13 +239,13 @@ async def run_langgraph_swarm(
         agent_dict[key] = {
             'name': name,
             'model_id': model_id,
-            'langchain_model_id': langchain_model_id,  # Model ID for LangChain
-            'pricing_model_id': pricing_model_id,  # Store the pricing key separately
+            'langchain_model_id': langchain_model_id,
+            'pricing_model_id': pricing_model_id,
             'config': config,
             'tools': tools,
             'tool_names': tool_names,
             'requested_tool_names': requested_tool_names,
-            'provider': config.provider.name if config.provider else 'anthropic',
+            'provider': config.provider_name,
         }
 
         # Get instructions from config
@@ -269,8 +257,7 @@ async def run_langgraph_swarm(
             name=name,
             role=name,
             model=model_id,
-            provider=config.provider.name if config.provider else 'anthropic',
-            temperature=0.0,
+            provider=config.provider_name,
             tools=tool_names,
             instructions_preview=(instructions[:200] if instructions else '')
         )
@@ -302,17 +289,19 @@ async def run_langgraph_swarm(
     }
 
     langraph_agents = []
-    agent_trackers = {}
 
     for key, info in agent_dict.items():
         # Map provider to LangChain
         langchain_provider = map_provider_to_langchain(info['provider'])
 
-        # Create LLM using the langchain model ID
+        # Create LLM using the langchain model ID and allowlisted config params
+        model_params = pick_model_parameters(info['config'].parameters)
+        responses_api = {"use_responses_api": True} if langchain_provider == "openai" else {}
         llm = init_chat_model(
             model=info['langchain_model_id'],
             model_provider=langchain_provider,
-            temperature=0.0,
+            **responses_api,
+            **model_params,
         )
 
         # Get instructions from config
@@ -341,23 +330,6 @@ async def run_langgraph_swarm(
             name=info['name'],
         )
 
-        # Create context with agent for tracking
-        agent_context = create_context(execution_id, orchestrator=orchestrator, agent=key)
-
-        # Get FRESH tracker for this agent
-        fresh_config = ai_client.agent_config(
-            key=key,
-            context=agent_context,
-            default_value=AIAgentConfigDefault(enabled=False)
-        )
-
-        # Store tracker for metrics extraction
-        agent_trackers[info['name']] = {
-            'tracker': fresh_config.tracker,
-            'agent_key': key,
-            'model_id': info['model_id']
-        }
-
         langraph_agents.append(base_agent)
 
     # First enabled agent is the entry point
@@ -370,7 +342,6 @@ async def run_langgraph_swarm(
     swarm_graph = create_swarm(
         langraph_agents,
         default_active_agent=entry_agent_name,
-        max_agent_calls=20  # Limit to prevent infinite loops
     )
     swarm = swarm_graph.compile()
 
@@ -501,9 +472,13 @@ async def run_langgraph_swarm(
                 if per_agent_metrics[agent_key]['time_to_first_token'] is None:
                     per_agent_metrics[agent_key]['time_to_first_token'] = avg_duration * 0.1
 
-        # Get final output from messages
+        # Get final output from messages (use AIMessage.text for thinking/block payloads)
         for msg in reversed(messages):
-            if hasattr(msg, "content"):
+            if hasattr(msg, "text") and isinstance(msg.text, str):
+                final_output = msg.text.strip()
+                if final_output:
+                    break
+            elif hasattr(msg, "content"):
                 final_output = str(msg.content).strip()
                 if final_output:
                     break
@@ -518,57 +493,34 @@ async def run_langgraph_swarm(
         else:
             final_output = "No final agent output available."
 
-    # Track metrics using AI SDK and custom events
+    # Track metrics using AI SDK 1.x telemetry and custom events
     print("\n📊 Tracking metrics to LaunchDarkly...")
     debug = os.getenv("DEBUG", "").lower() in ["true", "1", "yes"]
 
     for key in enabled_keys:
         metrics = per_agent_metrics.get(key, {})
 
-        # Track all agents including zero-token ones for visibility
-
         # Create context with orchestrator and agent
+        agent_context_dict = create_context_dict(execution_id, orchestrator=orchestrator, agent=key)
         agent_context = create_context(execution_id, orchestrator=orchestrator, agent=key)
 
         model_id = agent_dict.get(key, {}).get('model_id')
-
-        # Get fresh tracker for this specific agent
-        fresh_config = ai_client.agent_config(
-            key=key,
-            context=agent_context,
-            default_value=AIAgentConfigDefault(enabled=False)
-        )
-        tracker = fresh_config.tracker
+        inspected = agent_dict[key]['config']
 
         # Determine if this agent actually ran
         agent_ran = key in executed_agents
 
-        if tracker:
-            # Track with AI SDK native tracking
-            if agent_ran and metrics['total_tokens'] > 0:
-                # Track tokens
-                tracker.track_tokens(TokenUsage(
-                    input=metrics['input_tokens'],
-                    output=metrics['output_tokens'],
-                    total=metrics['total_tokens']
-                ))
-
-                # Track duration if available
-                if metrics['duration'] > 0:
-                    tracker.track_duration(metrics['duration'])
-
-                # Track time to first token if available
-                if metrics['time_to_first_token']:
-                    tracker.track_time_to_first_token(metrics['time_to_first_token'])
-
-                # Track success for agents that ran
-                tracker.track_success()
-            elif agent_ran:
-                # Agent ran but no tokens
-                tracker.track_success()
-            else:
-                # Agent didn't run - skip tracking
-                pass
+        if agent_ran:
+            record_agent_execution(
+                ld_client,
+                config_key=key,
+                inspected=inspected,
+                context_dict=agent_context_dict,
+                input_tokens=metrics['input_tokens'],
+                output_tokens=metrics['output_tokens'],
+                duration_seconds=metrics['duration'],
+                errored=bool(swarm_error),
+            )
 
         # Track custom metrics only for agents that ran
         if agent_ran and metrics['total_tokens'] > 0:
@@ -615,11 +567,8 @@ async def run_langgraph_swarm(
             else:
                 print(f"  ✓ Tracked {agent_metadata[key]}: {metrics['total_tokens']} tokens")
 
-    # Flush events to ensure delivery
-    ld_client.flush()
-
-    # Close clients
-    ld_client.close()
+    # Flush events and shut down LaunchDarkly AI SDK client
+    await shutdown_launchdarkly()
 
     # Return results
     return {

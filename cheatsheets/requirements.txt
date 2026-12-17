@@ -1,14 +1,13 @@
-# LaunchDarkly
-launchdarkly-server-sdk
-launchdarkly-ai-server-sdk
+# LaunchDarkly AI SDK 1.x (requires Python >=3.12)
+launchdarkly-server-sdk>=9.18.4,<10
+launchdarkly-ai-server>=1.1.0
 
 # Strands
-strands-agents
-strands-agents-anthropic
+strands-agents>=1.0.0
 
 # LangGraph
-langgraph
-langchain-anthropic
+langgraph>=1.0.0
+langchain-anthropic>=1.0.0
 
 # LlamaIndex
 llama-index
