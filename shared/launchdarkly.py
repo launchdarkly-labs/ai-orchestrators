@@ -58,7 +58,7 @@ class InspectedAgentConfig:
 
     @property
     def model_name(self) -> str:
-        raw = (self.config.get("model") or {}).get("name") or "claude-sonnet-5"
+        raw = (self.config.get("model") or {}).get("name") or "claude-sonnet-5-5"
         return raw.removeprefix("anthropic/")
 
     @property
